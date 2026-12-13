@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -88,5 +89,54 @@ func TestFindingConvertsToAuditEvent(t *testing.T) {
 	e := f.AsEvent()
 	if e.Action != "detection.finding" || e.Resource != "r1" || e.Meta["subject"] != "mallory" {
 		t.Fatalf("finding did not map to an audit event correctly: %+v", e)
+	}
+}
+
+func TestIdleWindowsAreFreed(t *testing.T) {
+	en := NewEngine([]Rule{{
+		ID: "brute-force", Severity: "high",
+		When:          []Condition{{Field: "action", Op: OpEq, Value: "auth.login"}, {Field: "outcome", Op: OpEq, Value: "failure"}},
+		Threshold:     3,
+		WindowSeconds: 10,
+		GroupBy:       "actor",
+	}})
+
+	// Many one-off actors, like an attacker trying a different account name each time.
+	for i := 0; i < 3000; i++ {
+		en.Evaluate(ev(fmt.Sprintf("user-%d", i), "auth.login", "failure", 1))
+	}
+
+	// An hour later, enough traffic from one actor to trigger a sweep.
+	later := int64(time.Hour)
+	for i := 0; i < 2000; i++ {
+		en.Evaluate(ev("steady", "auth.login", "failure", later+int64(i)))
+	}
+
+	if n := len(en.windows); n > 10 {
+		t.Fatalf("expected idle windows to be dropped, still tracking %d groups", n)
+	}
+}
+
+func TestSweepKeepsWindowsThatAreStillActive(t *testing.T) {
+	en := NewEngine([]Rule{{
+		ID: "brute-force", Severity: "high",
+		When:          []Condition{{Field: "action", Op: OpEq, Value: "auth.login"}, {Field: "outcome", Op: OpEq, Value: "failure"}},
+		Threshold:     3,
+		WindowSeconds: 10,
+		GroupBy:       "actor",
+	}})
+	sec := int64(time.Second)
+
+	// Two failures for "mallory", then lots of unrelated traffic inside her window.
+	en.Evaluate(ev("mallory", "auth.login", "failure", 1*sec))
+	en.Evaluate(ev("mallory", "auth.login", "failure", 2*sec))
+	for i := 0; i < 2000; i++ {
+		en.Evaluate(ev("other", "object.read", "success", 3*sec))
+	}
+	// The sweep must not have forgotten her earlier failures.
+	en.Evaluate(ev("mallory", "auth.login", "failure", 4*sec))
+	f := en.Evaluate(ev("mallory", "auth.login", "failure", 5*sec))
+	if len(f) != 1 {
+		t.Fatalf("expected the brute-force finding on the 4th failure, got %v", f)
 	}
 }
