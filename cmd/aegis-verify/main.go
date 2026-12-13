@@ -56,11 +56,18 @@ func main() {
 // first problem found. Progress lines are written to out.
 // When pinned is non-nil, every checkpoint must be signed by that key.
 func run(dataDir string, seq int64, pinned ed25519.PublicKey, out io.Writer) error {
-	st, err := store.Open(dataDir, store.DefaultMaxSegmentSize)
+	st, err := store.OpenReadOnly(dataDir)
 	if err != nil {
 		return fmt.Errorf("cannot open data: %v", err)
 	}
 	defer st.Close()
+
+	// The server cuts a partial record off the end of a segment when it
+	// restarts. An auditor must not: bytes after the last record are either
+	// a crashed write or an edit, and the operator has to look at them.
+	if n := st.TrailingBytes(); n > 0 {
+		return fmt.Errorf("TRAILING BYTES: %d bytes follow the last complete record (torn write or tampering); the file was left unchanged", n)
+	}
 
 	events, err := st.Range(0, 0)
 	if err != nil {

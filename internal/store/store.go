@@ -69,6 +69,7 @@ type Store struct {
 	id         *keys.Identity
 	cpPath     string
 	checkpts   []Checkpoint
+	readOnly   bool
 }
 
 // DefaultMaxSegmentSize rolls a new segment every 8 MiB.
@@ -105,6 +106,46 @@ func Open(dir string, maxSegSize int64) (*Store, error) {
 	return s, nil
 }
 
+// OpenReadOnly opens an existing store for auditing. It never creates or
+// changes anything on disk: no key pair is generated, no segment file is
+// created and a torn tail is left in place (see TrailingBytes). Append and
+// Checkpoint fail on the returned store.
+func OpenReadOnly(dir string) (*Store, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return nil, err
+	}
+	s := &Store{
+		dir:      dir,
+		headHash: audit.GenesisPrevHash,
+		cpPath:   filepath.Join(dir, "checkpoints.json"),
+		readOnly: true,
+	}
+	if err := s.recover(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if err := s.loadCheckpoints(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// TrailingBytes returns how many bytes follow the last complete record in
+// the segments. It is only tracked by a store opened with OpenReadOnly; a
+// normal Open cuts such bytes off instead.
+func (s *Store) TrailingBytes() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var n int64
+	for _, seg := range s.segments {
+		n += seg.tornBytes
+	}
+	return n
+}
+
+var errReadOnly = errors.New("store: opened read-only")
+
 func (s *Store) recover() error {
 	matches, err := filepath.Glob(filepath.Join(s.dir, "segment-*.log"))
 	if err != nil {
@@ -117,7 +158,13 @@ func (s *Store) recover() error {
 		if _, err := fmt.Sscanf(filepath.Base(path), "segment-%020d.log", &base); err != nil {
 			continue
 		}
-		seg, err := createSegment(s.dir, base)
+		var seg *Segment
+		var err error
+		if s.readOnly {
+			seg, err = openSegmentReadOnly(path, base)
+		} else {
+			seg, err = createSegment(s.dir, base)
+		}
 		if err != nil {
 			return err
 		}
@@ -138,7 +185,7 @@ func (s *Store) recover() error {
 			return err
 		}
 	}
-	if len(s.segments) == 0 {
+	if len(s.segments) == 0 && !s.readOnly {
 		seg, err := createSegment(s.dir, 0)
 		if err != nil {
 			return err
@@ -168,6 +215,9 @@ func (s *Store) activeSegment() (*Segment, int, error) {
 func (s *Store) Append(e audit.Event) (audit.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.readOnly {
+		return audit.Event{}, errReadOnly
+	}
 
 	if e.TimeUnixN == 0 {
 		e.TimeUnixN = time.Now().UnixNano()
@@ -243,6 +293,9 @@ func (s *Store) Head() []byte {
 func (s *Store) Checkpoint() (Checkpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.readOnly {
+		return Checkpoint{}, errReadOnly
+	}
 	if s.nextSeq == 0 {
 		return Checkpoint{}, errors.New("store: nothing to checkpoint")
 	}
