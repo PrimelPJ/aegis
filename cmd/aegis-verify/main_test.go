@@ -154,3 +154,55 @@ func TestRunChecksEveryCheckpoint(t *testing.T) {
 		t.Fatalf("want 3 checkpoints verified, got %d:\n%s", n, out.String())
 	}
 }
+
+func segmentPath(dir string) string {
+	return filepath.Join(dir, "segment-00000000000000000000.log")
+}
+
+func TestRunReportsTrailingBytesAndLeavesTheFileAlone(t *testing.T) {
+	dir := buildLog(t, 5, 2)
+	f, err := os.OpenFile(segmentPath(dir), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("garbage"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	before, _ := os.ReadFile(segmentPath(dir))
+
+	var out bytes.Buffer
+	err = run(dir, -1, nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "TRAILING BYTES") {
+		t.Fatalf("expected a trailing bytes failure, got %v\n%s", err, out.String())
+	}
+	after, _ := os.ReadFile(segmentPath(dir))
+	if !bytes.Equal(before, after) {
+		t.Fatalf("the auditor changed the log: %d bytes before, %d after", len(before), len(after))
+	}
+}
+
+func TestRunDoesNotCreateKeysOrFiles(t *testing.T) {
+	dir := buildLog(t, 5, 2)
+	if err := os.RemoveAll(filepath.Join(dir, "keys")); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run(dir, -1, nil, &out); err != nil {
+		t.Fatalf("log should still verify without the server keys: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "keys")); !os.IsNotExist(err) {
+		t.Fatal("the auditor created a keys directory in the audited data")
+	}
+}
+
+func TestRunWorksOnReadOnlyFiles(t *testing.T) {
+	dir := buildLog(t, 5, 2)
+	if err := os.Chmod(segmentPath(dir), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run(dir, -1, nil, &out); err != nil {
+		t.Fatalf("a read-only copy of the log should verify: %v", err)
+	}
+}
