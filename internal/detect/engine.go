@@ -98,7 +98,11 @@ type Finding struct {
 
 type window struct {
 	times []int64
+	span  int64 // length of the rule's window in nanoseconds
 }
+
+// sweepEvery is how many Evaluate calls pass between sweeps of idle windows.
+const sweepEvery = 1024
 
 // Engine evaluates rules over the event stream. It is safe for
 // concurrent Evaluate calls.
@@ -107,6 +111,7 @@ type Engine struct {
 	rules    []Rule
 	windows  map[string]*window // key: ruleID + "\x00" + groupValue
 	findings []Finding
+	calls    uint64
 }
 
 // NewEngine builds an engine from a rule set.
@@ -120,6 +125,11 @@ func NewEngine(rules []Rule) *Engine {
 func (en *Engine) Evaluate(e *audit.Event) []Finding {
 	en.mu.Lock()
 	defer en.mu.Unlock()
+
+	en.calls++
+	if en.calls%sweepEvery == 0 {
+		en.sweep(e.TimeUnixN)
+	}
 
 	var out []Finding
 	for i := range en.rules {
@@ -141,7 +151,8 @@ func (en *Engine) Evaluate(e *audit.Event) []Finding {
 			en.windows[key] = w
 		}
 		now := e.TimeUnixN
-		horizon := now - int64(r.WindowSeconds)*int64(time.Second)
+		w.span = int64(r.WindowSeconds) * int64(time.Second)
+		horizon := now - w.span
 
 		kept := w.times[:0]
 		for _, t := range w.times {
@@ -157,6 +168,17 @@ func (en *Engine) Evaluate(e *audit.Event) []Finding {
 		}
 	}
 	return out
+}
+
+// sweep drops windows with no event inside their span. Group values can come
+// from attackers (for example a login name), so without this the map would
+// keep one entry for every value ever seen.
+func (en *Engine) sweep(now int64) {
+	for key, w := range en.windows {
+		if len(w.times) == 0 || w.times[len(w.times)-1] < now-w.span {
+			delete(en.windows, key)
+		}
+	}
 }
 
 func (en *Engine) record(r *Rule, e *audit.Event, subject string, count int) Finding {
