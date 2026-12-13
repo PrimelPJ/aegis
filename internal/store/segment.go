@@ -31,6 +31,11 @@ type Segment struct {
 	path    string
 	file    *os.File
 	size    int64
+
+	// readOnly segments never write. A torn tail is counted in tornBytes
+	// instead of being cut off, so an auditor can report it.
+	readOnly  bool
+	tornBytes int64
 }
 
 const recordHeaderLen = 4
@@ -51,6 +56,20 @@ func createSegment(dir string, baseSeq uint64) (*Segment, error) {
 		return nil, err
 	}
 	return &Segment{baseSeq: baseSeq, path: path, file: f, size: info.Size()}, nil
+}
+
+// openSegmentReadOnly opens an existing segment file without write access.
+func openSegmentReadOnly(path string, baseSeq uint64) (*Segment, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &Segment{baseSeq: baseSeq, path: path, file: f, size: info.Size(), readOnly: true}, nil
 }
 
 // append writes one length-prefixed record and fsyncs it. An audit log
@@ -139,6 +158,10 @@ func (s *Segment) scan(fn func(e audit.Event, offset int64) error) error {
 // this, the next append would land after the partial bytes and the
 // following restart would misread them as a record header.
 func (s *Segment) dropTornTail(validEnd int64) error {
+	if s.readOnly {
+		s.tornBytes = s.size - validEnd
+		return nil
+	}
 	if err := s.file.Truncate(validEnd); err != nil {
 		return fmt.Errorf("segment %s: truncate torn tail at %d: %w", s.path, validEnd, err)
 	}

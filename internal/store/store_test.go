@@ -270,3 +270,62 @@ func TestCheckpointNotKeptWhenPersistFails(t *testing.T) {
 		t.Fatalf("expected checkpoint id 1, got %d", cp.ID)
 	}
 }
+
+func TestOpenReadOnlyLeavesTheDirectoryAlone(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed(t, st, 3)
+	st.Close()
+
+	seg := filepath.Join(dir, segmentName(0))
+	f, err := os.OpenFile(seg, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte{0, 0, 0, 100, 1, 2, 3}); err != nil { // torn record
+		t.Fatal(err)
+	}
+	f.Close()
+	before, _ := os.ReadFile(seg)
+
+	ro, err := OpenReadOnly(dir)
+	if err != nil {
+		t.Fatalf("open read-only: %v", err)
+	}
+	defer ro.Close()
+	if ro.Len() != 3 {
+		t.Fatalf("expected 3 events, got %d", ro.Len())
+	}
+	if n := ro.TrailingBytes(); n != 7 {
+		t.Fatalf("expected 7 trailing bytes, got %d", n)
+	}
+	if _, err := ro.Append(audit.Event{Actor: "a", Action: "x"}); err == nil {
+		t.Fatal("append on a read-only store must fail")
+	}
+	if _, err := ro.Checkpoint(); err == nil {
+		t.Fatal("checkpoint on a read-only store must fail")
+	}
+	after, _ := os.ReadFile(seg)
+	if string(before) != string(after) {
+		t.Fatal("read-only open changed the segment file")
+	}
+}
+
+func TestOpenReadOnlyDoesNotCreateAnything(t *testing.T) {
+	dir := t.TempDir()
+	ro, err := OpenReadOnly(dir)
+	if err != nil {
+		t.Fatalf("open empty dir: %v", err)
+	}
+	ro.Close()
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		t.Fatalf("read-only open created %d entries in an empty directory", len(entries))
+	}
+	if _, err := OpenReadOnly(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("opening a missing directory must fail")
+	}
+}
