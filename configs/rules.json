@@ -4,8 +4,16 @@
     "description": "Repeated failed authentication for one actor",
     "severity": "high",
     "when": [
-      { "field": "action", "op": "eq", "value": "auth.login" },
-      { "field": "outcome", "op": "eq", "value": "failure" }
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "auth.login"
+      },
+      {
+        "field": "outcome",
+        "op": "eq",
+        "value": "failure"
+      }
     ],
     "threshold": 5,
     "window_seconds": 60,
@@ -16,24 +24,46 @@
     "description": "Privilege or role elevation performed",
     "severity": "critical",
     "when": [
-      { "field": "action", "op": "eq", "value": "iam.role.grant" },
-      { "field": "resource", "op": "contains", "value": "admin" }
-    ]
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "iam.role.grant"
+      },
+      {
+        "field": "resource",
+        "op": "contains",
+        "value": "admin"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
   },
   {
     "id": "audit-log-tamper-attempt",
     "description": "Direct operation against the audit subsystem",
     "severity": "critical",
     "when": [
-      { "field": "resource", "op": "prefix", "value": "aegis://" }
-    ]
+      {
+        "field": "resource",
+        "op": "prefix",
+        "value": "aegis://"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
   },
   {
     "id": "data-exfiltration-volume",
     "description": "High volume of object reads by one actor",
     "severity": "medium",
     "when": [
-      { "field": "action", "op": "eq", "value": "object.read" }
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "object.read"
+      }
     ],
     "threshold": 50,
     "window_seconds": 30,
@@ -44,26 +74,154 @@
     "description": "A security control was disabled",
     "severity": "high",
     "when": [
-      { "field": "action", "op": "eq", "value": "control.disable" }
-    ]
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "control.disable"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
+  },
+  {
+    "id": "service-account-created",
+    "description": "A service account or API credential was created",
+    "severity": "medium",
+    "when": [
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "iam.serviceaccount.create"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
+  },
+  {
+    "id": "new-user-created",
+    "description": "A new IAM user account was created",
+    "severity": "medium",
+    "when": [
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "iam.user.create"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
   },
   {
     "id": "cross-account-assume-role",
     "description": "Principal assumed a role in a different account (lateral movement)",
     "severity": "high",
     "when": [
-      { "field": "action", "op": "eq", "value": "sts.assumerole" }
-    ]
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "sts.assumerole"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
+  },
+  {
+    "id": "account-mfa-disabled",
+    "description": "MFA was disabled on an account",
+    "severity": "critical",
+    "when": [
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "iam.mfa.disable"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
   },
   {
     "id": "token-spray",
     "description": "Unusual burst of token creation by one actor (credential stuffing signal)",
     "severity": "high",
     "when": [
-      { "field": "action", "op": "eq", "value": "token.create" }
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "token.create"
+      }
     ],
     "threshold": 10,
     "window_seconds": 30,
     "group_by": "actor"
+  },
+  {
+    "id": "sensitive-resource-delete",
+    "description": "Deletion of a sensitive or protected resource (database, key store, audit log)",
+    "severity": "critical",
+    "when": [
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "resource.delete"
+      },
+      {
+        "field": "resource",
+        "op": "prefix",
+        "value": "critical://"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
+  },
+  {
+    "id": "ssh-key-upload",
+    "description": "SSH public key added to an IAM identity (potential persistent access)",
+    "severity": "medium",
+    "when": [
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "iam.sshkey.upload"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
+  },
+  {
+    "id": "password-change",
+    "description": "IAM user password was changed (account takeover preparation or insider threat signal)",
+    "severity": "medium",
+    "when": [
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "iam.password.change"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
+  },
+  {
+    "id": "api-key-rotation-required",
+    "description": "An API key has not been rotated within the required window (stale credential)",
+    "severity": "medium",
+    "when": [
+      {
+        "field": "action",
+        "op": "eq",
+        "value": "iam.apikey.age_exceeded"
+      }
+    ],
+    "threshold": 0,
+    "window_seconds": 0,
+    "group_by": ""
   }
 ]
