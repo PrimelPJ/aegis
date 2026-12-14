@@ -84,17 +84,28 @@ func (s *Segment) append(e *audit.Event) (offset int64, err error) {
 	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
 
 	offset = s.size
-	if _, err = s.file.Write(hdr[:]); err != nil {
-		return 0, err
-	}
-	if _, err = s.file.Write(payload); err != nil {
-		return 0, err
-	}
-	if err = s.file.Sync(); err != nil {
+	if err = s.writeRecord(hdr[:], payload); err != nil {
+		// Part of the record may already be on disk. The file is opened with
+		// O_APPEND, so the next record would land after those bytes while its
+		// recorded offset points before them. Cut the file back to the last
+		// complete record so the segment stays readable and recoverable.
+		if terr := s.file.Truncate(offset); terr != nil {
+			return 0, fmt.Errorf("%w (and could not remove the partial record: %v)", err, terr)
+		}
 		return 0, err
 	}
 	s.size += int64(recordHeaderLen + len(payload))
 	return offset, nil
+}
+
+func (s *Segment) writeRecord(hdr, payload []byte) error {
+	if _, err := s.file.Write(hdr); err != nil {
+		return err
+	}
+	if _, err := s.file.Write(payload); err != nil {
+		return err
+	}
+	return s.file.Sync()
 }
 
 // readAt reads the record stored at the given byte offset.
