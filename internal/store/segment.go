@@ -36,6 +36,11 @@ type Segment struct {
 	// instead of being cut off, so an auditor can report it.
 	readOnly  bool
 	tornBytes int64
+
+	// sealed marks a segment that is not the last one. A crash can only
+	// tear the last segment, so an incomplete record in a sealed segment is
+	// corruption and must never be cut away.
+	sealed bool
 }
 
 const recordHeaderLen = 4
@@ -169,6 +174,10 @@ func (s *Segment) scan(fn func(e audit.Event, offset int64) error) error {
 // this, the next append would land after the partial bytes and the
 // following restart would misread them as a record header.
 func (s *Segment) dropTornTail(validEnd int64) error {
+	if s.sealed {
+		return fmt.Errorf("segment %s: incomplete record at %d in a sealed segment (corrupt, not a torn write); leaving the file untouched",
+			s.path, validEnd)
+	}
 	if s.readOnly {
 		s.tornBytes = s.size - validEnd
 		return nil
