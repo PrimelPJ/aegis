@@ -153,11 +153,21 @@ func (s *Store) recover() error {
 	}
 	sort.Strings(matches)
 
+	type segFile struct {
+		path string
+		base uint64
+	}
+	var files []segFile
 	for _, path := range matches {
 		var base uint64
 		if _, err := fmt.Sscanf(filepath.Base(path), "segment-%020d.log", &base); err != nil {
 			continue
 		}
+		files = append(files, segFile{path, base})
+	}
+
+	for i, f := range files {
+		path, base := f.path, f.base
 		var seg *Segment
 		var err error
 		if s.readOnly {
@@ -168,6 +178,9 @@ func (s *Store) recover() error {
 		if err != nil {
 			return err
 		}
+		// Only the last segment can hold a torn write from a crash. An
+		// incomplete record in an earlier segment is corruption.
+		seg.sealed = i < len(files)-1
 		segIdx := len(s.segments)
 		s.segments = append(s.segments, seg)
 		err = seg.scan(func(e audit.Event, offset int64) error {
