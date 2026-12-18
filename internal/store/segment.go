@@ -120,6 +120,9 @@ func (s *Segment) readAt(offset int64) (audit.Event, error) {
 		return audit.Event{}, err
 	}
 	n := binary.BigEndian.Uint32(hdr[:])
+	if int64(n) > s.size-offset-recordHeaderLen {
+		return audit.Event{}, fmt.Errorf("segment %s: record at %d claims %d bytes but the file is only %d bytes", s.path, offset, n, s.size)
+	}
 	buf := make([]byte, n)
 	if _, err := s.file.ReadAt(buf, offset+recordHeaderLen); err != nil {
 		return audit.Event{}, err
@@ -152,6 +155,12 @@ func (s *Segment) scan(fn func(e audit.Event, offset int64) error) error {
 			return err
 		}
 		n := binary.BigEndian.Uint32(hdr[:])
+		// Check the length against what is left in the file before allocating,
+		// so a damaged header cannot make recovery allocate gigabytes. A record
+		// that does not fit is handled like any other torn write.
+		if int64(n) > s.size-offset-recordHeaderLen {
+			return s.dropTornTail(offset)
+		}
 		buf := make([]byte, n)
 		if _, err := io.ReadFull(r, buf); err != nil {
 			if err == io.ErrUnexpectedEOF || err == io.EOF {
