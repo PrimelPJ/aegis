@@ -64,11 +64,7 @@ func (c *Client) Checkpoint() (map[string]any, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return decodeJSON("checkpoint", resp, http.StatusCreated)
 }
 
 // Verify asks the server to self-audit its persisted log.
@@ -78,9 +74,25 @@ func (c *Client) Verify() (map[string]any, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	return decodeJSON("verify", resp, http.StatusOK)
+}
+
+// decodeJSON reads a JSON object reply. If the status is not the expected
+// one it still returns the decoded body, together with an error, so a caller
+// that only checks the error cannot mistake a failed audit for a good one
+// (the server answers 409 from /v1/verify when the chain is broken).
+func decodeJSON(op string, resp *http.Response, want int) (map[string]any, error) {
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
 		return nil, err
+	}
+	var out map[string]any
+	decodeErr := json.Unmarshal(b, &out)
+	if resp.StatusCode != want {
+		return out, fmt.Errorf("%s: %s: %s", op, resp.Status, b)
+	}
+	if decodeErr != nil {
+		return nil, decodeErr
 	}
 	return out, nil
 }
