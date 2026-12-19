@@ -27,7 +27,7 @@ const (
 )
 
 // LoadOrCreate loads the keypair from dir, generating and persisting a
-// fresh one on first run. The private key file is written 0600.
+// fresh one on first run. It never replaces an existing public key. The private key file is written 0600.
 func LoadOrCreate(dir string) (*Identity, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -47,6 +47,15 @@ func LoadOrCreate(dir string) (*Identity, error) {
 		}
 		priv := ed25519.PrivateKey(block.Bytes)
 		return &Identity{Priv: priv, Pub: priv.Public().(ed25519.PublicKey)}, nil
+	}
+
+	// No private key. If a public key is already here, the private key was lost
+	// or removed. Making a new pair would overwrite the public key an auditor
+	// may rely on, so stop and let the operator decide.
+	if _, err := os.Stat(pubPath); err == nil {
+		return nil, errors.New("keys: signing.pub exists but signing.key is missing; refusing to create a new key pair (remove both files to rotate on purpose)")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
