@@ -7,9 +7,11 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/PrimelPJ/aegis/internal/audit"
 	"github.com/PrimelPJ/aegis/internal/detect"
 	"github.com/PrimelPJ/aegis/internal/store"
 )
@@ -200,5 +202,47 @@ func TestCheckpointAndProofFlow(t *testing.T) {
 	}
 	if rec := do(t, h, "GET", "/v1/proof/500", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("proof for unknown seq: want 400, got %d", rec.Code)
+	}
+}
+
+func TestRangeReturnsAtMostOnePage(t *testing.T) {
+	h, st := newTestServer(t)
+	total := MaxRangeEvents + 5
+	for i := 0; i < total; i++ {
+		if _, err := st.Append(audit.Event{Actor: "alice", Action: "object.read", Outcome: "success"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := do(t, h, "GET", "/v1/events", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("range: %d %s", rec.Code, rec.Body)
+	}
+	var page struct {
+		Count  int           `json:"count"`
+		Next   uint64        `json:"next"`
+		Events []audit.Event `json:"events"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Count != MaxRangeEvents || len(page.Events) != MaxRangeEvents {
+		t.Fatalf("want %d events in one page, got count=%d len=%d", MaxRangeEvents, page.Count, len(page.Events))
+	}
+	if page.Next != uint64(MaxRangeEvents) {
+		t.Fatalf("next should continue after the page, got %d", page.Next)
+	}
+
+	// Following next returns the rest.
+	rec = do(t, h, "GET", "/v1/events?from="+strconv.FormatUint(page.Next, 10), "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Count != 5 || page.Events[0].Seq != uint64(MaxRangeEvents) {
+		t.Fatalf("second page: count=%d", page.Count)
+	}
+
+	// A huge from must not overflow.
+	if rec := do(t, h, "GET", "/v1/events?from=18446744073709551615", ""); rec.Code != http.StatusOK {
+		t.Fatalf("huge from: %d", rec.Code)
 	}
 }
