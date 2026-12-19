@@ -47,17 +47,20 @@ func fieldValue(e *audit.Event, field string) string {
 	}
 }
 
+// match compares without regard to case. Event text comes from the systems
+// being watched, so "AdministratorAccess", "AEGIS://log" or "Auth.Login" must
+// hit the same rules as their lower case forms.
 func (c Condition) match(e *audit.Event) bool {
 	got := fieldValue(e, c.Field)
 	switch c.Op {
 	case OpEq:
-		return got == c.Value
+		return strings.EqualFold(got, c.Value)
 	case OpNeq:
-		return got != c.Value
+		return !strings.EqualFold(got, c.Value)
 	case OpContains:
-		return strings.Contains(got, c.Value)
+		return strings.Contains(strings.ToLower(got), strings.ToLower(c.Value))
 	case OpPrefix:
-		return strings.HasPrefix(got, c.Value)
+		return strings.HasPrefix(strings.ToLower(got), strings.ToLower(c.Value))
 	default:
 		return false
 	}
