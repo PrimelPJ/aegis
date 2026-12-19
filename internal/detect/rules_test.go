@@ -161,3 +161,37 @@ func TestShippedRulesFileIsValid(t *testing.T) {
 		t.Fatalf("configs/rules.json must load: %v", err)
 	}
 }
+
+func TestRulesMatchRegardlessOfCase(t *testing.T) {
+	cases := []struct {
+		rule     string
+		event    *audit.Event
+		wantFire bool
+	}{
+		{"privilege-escalation", evFull("a", "iam.role.grant", "arn:aws:iam::aws:policy/AdministratorAccess", "success", 1), true},
+		{"privilege-escalation", evFull("a", "IAM.Role.Grant", "role/ADMIN", "success", 2), true},
+		{"audit-log-tamper-attempt", evFull("a", "object.write", "AEGIS://segments/0", "success", 3), true},
+		{"sensitive-resource-delete", evFull("a", "resource.delete", "Critical://db/users", "success", 4), true},
+		{"security-control-disabled", evFull("a", "Control.Disable", "waf", "success", 5), true},
+		{"privilege-escalation", evFull("a", "iam.role.grant", "role/viewer", "success", 6), false},
+		{"sensitive-resource-delete", evFull("a", "resource.delete", "tmp://scratch", "success", 7), false},
+	}
+	for _, c := range cases {
+		en := NewEngine([]Rule{ruleByID(t, c.rule)})
+		got := len(en.Evaluate(c.event)) == 1
+		if got != c.wantFire {
+			t.Errorf("rule %s on %s %q: fired=%v, want %v", c.rule, c.event.Action, c.event.Resource, got, c.wantFire)
+		}
+	}
+}
+
+func TestNeqIgnoresCase(t *testing.T) {
+	r := Rule{ID: "x", Severity: "low", When: []Condition{{Field: "outcome", Op: OpNeq, Value: "success"}}}
+	en := NewEngine([]Rule{r})
+	if f := en.Evaluate(evFull("a", "x", "r", "SUCCESS", 1)); len(f) != 0 {
+		t.Fatal("outcome SUCCESS equals success, so neq must not fire")
+	}
+	if f := en.Evaluate(evFull("a", "x", "r", "failure", 2)); len(f) != 1 {
+		t.Fatal("a different outcome must fire neq")
+	}
+}
