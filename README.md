@@ -111,7 +111,7 @@ bin/aegis-verify -data ./data -pubkey ~/aegis-signing.pub -seq 0
 | --- | --- | --- |
 | `POST` | `/v1/events` | Ingest an event; runs detection; returns sealed receipt |
 | `GET` | `/v1/events/{seq}` | Fetch one event |
-| `GET` | `/v1/events?from=&to=` | Range scan |
+| `GET` | `/v1/events?from=&to=` | Range scan, at most 1000 events per request; the response has `next`, the sequence number to pass as `from` for the following page |
 | `POST` | `/v1/checkpoint` | Issue an Ed25519-signed Merkle checkpoint |
 | `GET` | `/v1/checkpoint/latest` | Latest signed checkpoint |
 | `GET` | `/v1/proof/{seq}` | Merkle inclusion proof against the latest checkpoint |

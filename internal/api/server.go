@@ -132,12 +132,20 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRange(w http.ResponseWriter, r *http.Request) {
 	from := parseUintDefault(r.URL.Query().Get("from"), 0)
 	to := parseUintDefault(r.URL.Query().Get("to"), 0)
+	if end := s.st.Len(); to == 0 || to > end {
+		to = end
+	}
+	// Return one page at a time. Without a cap a single request reads the
+	// whole log into memory while holding the store's read lock.
+	if from < to && to-from > MaxRangeEvents {
+		to = from + MaxRangeEvents
+	}
 	events, err := s.st.Range(from, to)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"count": len(events), "events": events})
+	writeJSON(w, http.StatusOK, map[string]any{"count": len(events), "next": to, "events": events})
 }
 
 func (s *Server) handleCheckpoint(w http.ResponseWriter, _ *http.Request) {
