@@ -105,3 +105,27 @@ func TestLoadPublicMalformed(t *testing.T) {
 		t.Fatal("expected an error for a malformed public key")
 	}
 }
+
+func TestMissingPrivateKeyDoesNotReplaceExistingPublicKey(t *testing.T) {
+	dir := t.TempDir()
+	first, err := LoadOrCreate(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "signing.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreate(dir); err == nil {
+		t.Fatal("expected an error when signing.pub exists but signing.key is gone")
+	}
+	pub, err := LoadPublic(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(pub, first.Pub) {
+		t.Fatal("signing.pub was overwritten")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "signing.key")); err == nil {
+		t.Fatal("a new private key was created")
+	}
+}
