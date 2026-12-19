@@ -15,6 +15,9 @@ import (
 	"github.com/PrimelPJ/aegis/internal/store"
 )
 
+// MaxRangeEvents is the most events one GET /v1/events request returns.
+const MaxRangeEvents = 1000
+
 // Server wires the store and detection engine to HTTP handlers.
 type Server struct {
 	st     *store.Store
