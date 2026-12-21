@@ -150,7 +150,7 @@ The suite includes adversarial tests that mutate, delete, reorder, and forge rec
 - Merkle leaves are held in memory for fast checkpointing. This bounds a single node's history to available RAM. The production path is sharded checkpoints over segment ranges (a Merkle forest); the segment format already supports it.
 - `fsync` is called on every append so an event is durable before the writer is acknowledged. This caps single-writer throughput; batched group-commit is the standard next step and is noted in the code.
 - The signing key is generated and stored locally for a self-contained demo. In production this is a KMS or HSM; the `keys` package isolates that boundary behind one interface.
-- This is a from-scratch systems exercise, not a certified cryptographic product. The primitives (SHA-256, Ed25519, RFC 6962 domain separation) are standard library and standard construction; the threat model is documented rather than assumed.
+- This is a from-scratch systems exercise, not a certified cryptographic product. The primitives (SHA-256, Ed25519, and a Merkle tree whose interior nodes use an RFC 6962 style 0x01 prefix) are standard library and standard construction; the threat model is documented rather than assumed.
 
 ---
 

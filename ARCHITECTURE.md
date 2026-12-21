@@ -49,8 +49,10 @@ Any single break is reported with the exact failing sequence number.
 ## 3. Merkle commitments and checkpoints
 
 Periodically the log builds a Merkle tree over every event hash
-(`leaf = SHA256(0x00 || event_hash)`, `interior = SHA256(0x01 || L || R)`,
-RFC 6962 domain separation against second-preimage attacks). The root,
+(`leaf = event_hash`, used as is, and `interior = SHA256(0x01 || L || R)`).
+The 0x01 prefix on interior nodes keeps an interior value from being passed
+off as a leaf. Leaves are not prefixed with 0x00 as in RFC 6962; the event
+hash already commits to the sequence number and the previous hash. The root,
 the chain head, the event count, and a timestamp are signed with
 Ed25519. That signed tuple is a **checkpoint**.
 
