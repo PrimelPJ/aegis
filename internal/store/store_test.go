@@ -1,11 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/PrimelPJ/aegis/internal/audit"
+	"github.com/PrimelPJ/aegis/internal/merkle"
 )
 
 func newStore(t *testing.T) (*Store, string) {
@@ -327,5 +329,33 @@ func TestOpenReadOnlyDoesNotCreateAnything(t *testing.T) {
 	}
 	if _, err := OpenReadOnly(filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("opening a missing directory must fail")
+	}
+}
+
+// The checkpoint root is the Merkle tree over the raw event hashes. The
+// leaves are not prefixed with 0x00; only interior nodes are domain
+// separated. An outside auditor needs this exact format to recompute a root.
+func TestCheckpointRootIsTreeOverRawEventHashes(t *testing.T) {
+	st, _ := newStore(t)
+	seed(t, st, 5)
+	cp, err := st.Checkpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := st.Range(0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := make([][]byte, len(events))
+	prefixed := make([][]byte, len(events))
+	for i, e := range events {
+		raw[i] = e.Hash
+		prefixed[i] = merkle.HashLeaf(e.Hash)
+	}
+	if !bytes.Equal(cp.MerkleRoot, merkle.New(raw).Root()) {
+		t.Fatal("checkpoint root is not the tree over the raw event hashes")
+	}
+	if bytes.Equal(cp.MerkleRoot, merkle.New(prefixed).Root()) {
+		t.Fatal("checkpoint root unexpectedly uses 0x00 prefixed leaves")
 	}
 }
