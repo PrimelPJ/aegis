@@ -147,7 +147,9 @@ func (en *Engine) Evaluate(e *audit.Event) []Finding {
 		}
 
 		grp := fieldValue(e, r.GroupBy)
-		key := r.ID + "\x00" + grp
+		// Group without regard to case, like the conditions do, so changing
+		// the case of an actor name cannot split one account's count.
+		key := r.ID + "\x00" + strings.ToLower(grp)
 		w := en.windows[key]
 		if w == nil {
 			w = &window{}
