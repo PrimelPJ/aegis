@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -269,6 +270,11 @@ func (s *Store) Get(seq uint64) (audit.Event, error) {
 func (s *Store) Range(from, to uint64) ([]audit.Event, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.rangeLocked(from, to)
+}
+
+// rangeLocked is Range for callers that already hold s.mu.
+func (s *Store) rangeLocked(from, to uint64) ([]audit.Event, error) {
 	if to == 0 || to > s.nextSeq {
 		to = s.nextSeq
 	}
@@ -384,9 +390,14 @@ type VerifyResult struct {
 }
 
 // Verify replays the entire log from disk and re-runs chain
-// verification, proving that nothing persisted has been altered.
+// verification, proving that nothing persisted has been altered. It also
+// checks every signed checkpoint: the signature, that the log still holds
+// every event the checkpoint covers, and that the Merkle root recomputed
+// from those events matches.
 func (s *Store) Verify() VerifyResult {
-	all, err := s.Range(0, 0)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	all, err := s.rangeLocked(0, 0)
 	if err != nil {
 		return VerifyResult{Detail: "read error: " + err.Error()}
 	}
@@ -394,6 +405,25 @@ func (s *Store) Verify() VerifyResult {
 	if !res.OK {
 		return VerifyResult{EventsChecked: uint64(res.Verified),
 			BadSeq: res.BadSeq, Detail: res.Err.Error()}
+	}
+	for _, cp := range s.checkpts {
+		if !cp.VerifySignature() {
+			return VerifyResult{EventsChecked: uint64(res.Verified),
+				Detail: fmt.Sprintf("checkpoint %d has an invalid signature", cp.ID)}
+		}
+		if cp.EventCount > uint64(len(all)) {
+			return VerifyResult{EventsChecked: uint64(res.Verified),
+				Detail: fmt.Sprintf("log truncated: checkpoint %d covers %d events but the log holds only %d",
+					cp.ID, cp.EventCount, len(all))}
+		}
+		leaves := make([][]byte, cp.EventCount)
+		for i := range leaves {
+			leaves[i] = all[i].Hash
+		}
+		if !bytes.Equal(merkle.New(leaves).Root(), cp.MerkleRoot) {
+			return VerifyResult{EventsChecked: uint64(res.Verified),
+				Detail: fmt.Sprintf("checkpoint %d Merkle root does not match the events it covers", cp.ID)}
+		}
 	}
 	return VerifyResult{OK: true, EventsChecked: uint64(res.Verified),
 		Detail: "all events chained and intact"}
