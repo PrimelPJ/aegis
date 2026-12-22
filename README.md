@@ -115,7 +115,7 @@ bin/aegis-verify -data ./data -pubkey ~/aegis-signing.pub -seq 0
 | `POST` | `/v1/checkpoint` | Issue an Ed25519-signed Merkle checkpoint |
 | `GET` | `/v1/checkpoint/latest` | Latest signed checkpoint |
 | `GET` | `/v1/proof/{seq}` | Merkle inclusion proof against the latest checkpoint |
-| `GET` | `/v1/verify` | Server-side full replay and chain verification |
+| `GET` | `/v1/verify` | Server-side full replay: hash chain, plus every signed checkpoint (signature, covered events, Merkle root) |
 | `GET` | `/v1/alerts` | Detection findings |
 | `GET` | `/healthz` | Liveness and event count |
 
