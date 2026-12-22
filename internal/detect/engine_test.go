@@ -140,3 +140,40 @@ func TestSweepKeepsWindowsThatAreStillActive(t *testing.T) {
 		t.Fatalf("expected the brute-force finding on the 4th failure, got %v", f)
 	}
 }
+
+func TestThresholdGroupIgnoresCase(t *testing.T) {
+	en := NewEngine([]Rule{{
+		ID: "bf", Severity: "high",
+		When:          []Condition{{Field: "outcome", Op: OpEq, Value: "failure"}},
+		Threshold:     3,
+		WindowSeconds: 10,
+		GroupBy:       "actor",
+	}})
+	sec := int64(time.Second)
+	actors := []string{"Admin", "admin", "ADMIN", "aDmin"}
+	fired := 0
+	for i, a := range actors { // 4 failures, same account in different spellings
+		fired += len(en.Evaluate(ev(a, "auth.login", "failure", int64(i)*sec)))
+	}
+	if fired != 1 {
+		t.Fatalf("expected one alert for one account spelled four ways, got %d", fired)
+	}
+}
+
+func TestThresholdKeepsDifferentActorsApart(t *testing.T) {
+	en := NewEngine([]Rule{{
+		ID: "bf", Severity: "high",
+		When:          []Condition{{Field: "outcome", Op: OpEq, Value: "failure"}},
+		Threshold:     3,
+		WindowSeconds: 10,
+		GroupBy:       "actor",
+	}})
+	sec := int64(time.Second)
+	fired := 0
+	for i, a := range []string{"alice", "bob", "alice", "bob"} {
+		fired += len(en.Evaluate(ev(a, "auth.login", "failure", int64(i)*sec)))
+	}
+	if fired != 0 {
+		t.Fatalf("two different actors with two failures each must not fire, got %d", fired)
+	}
+}
