@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/PrimelPJ/aegis/internal/keys"
+)
 
 func TestVerifyFailsWhenLogLostEventsCoveredByCheckpoint(t *testing.T) {
 	st, _ := newStore(t)
@@ -60,5 +64,29 @@ func TestVerifyPassesWithValidCheckpoints(t *testing.T) {
 	}
 	if res := st.Verify(); !res.OK {
 		t.Fatalf("verify failed on a healthy log: %+v", res)
+	}
+}
+
+func TestVerifyFailsWhenCheckpointSignedByAnotherKey(t *testing.T) {
+	st, _ := newStore(t)
+	seed(t, st, 4)
+	if _, err := st.Checkpoint(); err != nil {
+		t.Fatal(err)
+	}
+	// Re-sign the checkpoint with a different key and embed that key. The
+	// signature is valid against the embedded key, but the signer is not
+	// this server.
+	other, err := keys.LoadOrCreate(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := &st.checkpts[0]
+	cp.PublicKey = append([]byte(nil), other.Pub...)
+	cp.Signature = other.Sign(cp.signedBytes())
+	if !cp.VerifySignature() {
+		t.Fatal("test setup: forged checkpoint should verify against its own embedded key")
+	}
+	if res := st.Verify(); res.OK {
+		t.Fatalf("verify passed with a checkpoint signed by another key: %+v", res)
 	}
 }
