@@ -407,6 +407,13 @@ func (s *Store) Verify() VerifyResult {
 			BadSeq: res.BadSeq, Detail: res.Err.Error()}
 	}
 	for _, cp := range s.checkpts {
+		// The embedded key only proves the checkpoint matches itself. It must
+		// also be this server's key, or a rebuilt log re-signed with a new key
+		// would pass.
+		if s.id != nil && !bytes.Equal(cp.PublicKey, s.id.Pub) {
+			return VerifyResult{EventsChecked: uint64(res.Verified),
+				Detail: fmt.Sprintf("checkpoint %d is signed by a key that is not this server's signing key", cp.ID)}
+		}
 		if !cp.VerifySignature() {
 			return VerifyResult{EventsChecked: uint64(res.Verified),
 				Detail: fmt.Sprintf("checkpoint %d has an invalid signature", cp.ID)}
