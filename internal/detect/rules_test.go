@@ -195,3 +195,86 @@ func TestNeqIgnoresCase(t *testing.T) {
 		t.Fatal("a different outcome must fire neq")
 	}
 }
+
+func TestSingleEventDefaultRules(t *testing.T) {
+	cases := []struct {
+		rule     string
+		hit      *audit.Event
+		nearMiss *audit.Event
+	}{
+		{"service-account-created", evFull("a", "iam.serviceaccount.create", "sa/ci", "success", 1), evFull("a", "iam.serviceaccount.delete", "sa/ci", "success", 1)},
+		{"new-user-created", evFull("a", "iam.user.create", "user/bob", "success", 1), evFull("a", "iam.user.delete", "user/bob", "success", 1)},
+		{"cross-account-assume-role", evFull("a", "sts.assumerole", "arn:aws:iam::222:role/x", "success", 1), evFull("a", "sts.getcalleridentity", "arn:aws:iam::222:role/x", "success", 1)},
+		{"account-mfa-disabled", evFull("a", "iam.mfa.disable", "user/bob", "success", 1), evFull("a", "iam.mfa.enable", "user/bob", "success", 1)},
+		{"ssh-key-upload", evFull("a", "iam.sshkey.upload", "user/bob", "success", 1), evFull("a", "iam.sshkey.delete", "user/bob", "success", 1)},
+		{"password-change", evFull("a", "iam.password.change", "user/bob", "success", 1), evFull("a", "iam.password.reset_request", "user/bob", "success", 1)},
+		{"api-key-rotation-required", evFull("a", "iam.apikey.age_exceeded", "key/1", "success", 1), evFull("a", "iam.apikey.rotate", "key/1", "success", 1)},
+	}
+	for _, c := range cases {
+		t.Run(c.rule, func(t *testing.T) {
+			en := NewEngine([]Rule{ruleByID(t, c.rule)})
+			if f := en.Evaluate(c.hit); len(f) != 1 || f[0].RuleID != c.rule {
+				t.Fatalf("expected one %s finding, got %+v", c.rule, f)
+			}
+			if f := en.Evaluate(c.nearMiss); len(f) != 0 {
+				t.Fatalf("a different action must not fire %s, got %+v", c.rule, f)
+			}
+		})
+	}
+}
+
+// The two windowed default rules fire when the count goes above the limit,
+// not when it reaches it, and only for events inside the window.
+func TestVolumeDefaultRules(t *testing.T) {
+	sec := int64(time.Second)
+	cases := []struct {
+		rule      string
+		action    string
+		limit     int
+		windowSec int64
+	}{
+		{"data-exfiltration-volume", "object.read", 50, 30},
+		{"token-spray", "token.create", 10, 30},
+	}
+	for _, c := range cases {
+		t.Run(c.rule, func(t *testing.T) {
+			run := func(actor string, n int, gap int64) int {
+				en := NewEngine([]Rule{ruleByID(t, c.rule)})
+				fired := 0
+				for i := 0; i < n; i++ {
+					fired += len(en.Evaluate(evFull(actor, c.action, "r", "success", int64(i)*gap)))
+				}
+				return fired
+			}
+			if got := run("a", c.limit, sec/10); got != 0 {
+				t.Fatalf("%d events is at the limit and must not fire, fired %d", c.limit, got)
+			}
+			if got := run("a", c.limit+1, sec/10); got != 1 {
+				t.Fatalf("%d events inside the window should fire once, fired %d", c.limit+1, got)
+			}
+			if got := run("a", c.limit+5, (c.windowSec+1)*sec); got != 0 {
+				t.Fatalf("events spaced wider than the window must not fire, fired %d", got)
+			}
+
+			// Counts are kept per actor: two actors each under the limit do not add up.
+			en := NewEngine([]Rule{ruleByID(t, c.rule)})
+			fired := 0
+			for i := 0; i < c.limit; i++ {
+				fired += len(en.Evaluate(evFull("alice", c.action, "r", "success", int64(i)*sec/10)))
+				fired += len(en.Evaluate(evFull("bob", c.action, "r", "success", int64(i)*sec/10)))
+			}
+			if fired != 0 {
+				t.Fatalf("two actors under the limit must not fire, fired %d", fired)
+			}
+
+			en = NewEngine([]Rule{ruleByID(t, c.rule)})
+			fired = 0
+			for i := 0; i < c.limit+5; i++ {
+				fired += len(en.Evaluate(evFull("a", "auth.login", "r", "success", int64(i)*sec/10)))
+			}
+			if fired != 0 {
+				t.Fatal("other actions must not count toward the limit")
+			}
+		})
+	}
+}
